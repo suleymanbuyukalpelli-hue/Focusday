@@ -189,3 +189,20 @@ main>h1,.card>h2,.h1in{text-align:center}
 .tile b{font-size:15px}
 .bigclock{font-size:56px;font-weight:800;text-align:center;font-variant-numeric:tabular-nums;letter-spacing:-1px;padding:14px 0}
 .grp{font-weight:700;padding-top:10px;text-align:center}
+
+/* v13: journal + breathing */
+.jnav{flex-direction:row;align-items:center;gap:10px}
+.jnav .btn{width:48px;padding:0;font-size:22px;flex:none}
+.jnav .btn:disabled{opacity:.35}
+.jd{flex:1;display:flex;flex-direction:column;align-items:center;text-align:center;gap:2px;min-width:0}
+.moods{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.mood{display:flex;flex-direction:column;align-items:center;gap:2px;border:1.5px solid var(--border);background:var(--field);border-radius:12px;padding:8px 0;min-height:64px;font-size:26px;line-height:1.1}
+.mood .sub{font-size:11px}
+.mood.on{background:var(--accbg);border-color:var(--acc)}
+#jtext{min-height:200px}
+.brsvg{width:100%;max-width:420px;height:auto;display:block}
+.brroad{stroke:var(--track);stroke-width:18;stroke-linecap:round}
+.brl{fill:var(--mute);font-size:12px;font-weight:700}
+.brl.on{fill:var(--ink)}
+.brsec{fill:var(--ink);font-size:44px;font-weight:800;font-variant-numeric:tabular-nums}
+.brphase{font-size:26px;font-weight:800;text-align:center;padding-top:4px}

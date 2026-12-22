@@ -1,7 +1,7 @@
 'use strict';
 /* FocusDay — personal planner PWA. Data stays on the phone (localStorage). */
 const KEY = 'focusday.v1';
-const BUILD = '2026-11-25 · v12';
+const BUILD = '2026-12-22 · v13';
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -24,12 +24,12 @@ const tchip = t => '<span class="tdot" style="--tc:' + (TCOL[t.type] || TCOL.tod
 const typeOf = id => TYPES.find(t => t[0] === id) || TYPES[0];
 
 const DEFAULT = {
-  tasks: [], lists: [], notes: [], reviews: {}, habits: [
+  tasks: [], lists: [], notes: [], reviews: {}, journal: {}, breath: {}, habits: [
     { id: uid(), title: 'Read', goal: 20, unit: 'pages', log: {} },
     { id: uid(), title: 'Run', goal: 1, unit: 'km', log: {} },
     { id: uid(), title: 'Brush teeth', goal: 3, unit: 'times', log: {} }
   ], sessions: [], notified: {},
-  settings: { focus: 25, brk: 5, long: 15, wake: true, notify: true, theme: 'dark', dayView: 'list', area: '', city: 'İstanbul', zone: 'Europe/Berlin', zone2: 'Europe/Belgrade', base: 'EUR', quote: 'TRY' },
+  settings: { focus: 25, brk: 5, long: 15, wake: true, notify: true, theme: 'dark', dayView: 'list', area: '', city: 'İstanbul', zone: 'Europe/Berlin', zone2: 'Europe/Belgrade', base: 'EUR', quote: 'TRY', brMins: 3, brSound: true },
   timer: { phase: 'focus', running: false, endsAt: 0, remaining: 25 * 60, round: 1, taskId: null, free: true, label: 'Focus' },
   cd: { running: false, endsAt: 0, left: 300, dur: 300 },
   sw: { running: false, start: 0, acc: 0, laps: [] }
@@ -958,13 +958,17 @@ function viewMore() {
   if (moreSub === 'search') return viewSearch();
   if (moreSub === 'timer') return viewTimer();
   if (moreSub === 'stopwatch') return viewStopwatch();
+  if (moreSub === 'journal') return viewJournal();
+  if (moreSub === 'breath') return viewBreath();
   const n = S.lists.length + S.notes.length;
   const tile = (ic, t, s, attr, cls) => '<button class="tile' + (cls || '') + '" ' + attr + '><span class="ic" aria-hidden="true">' + ic + '</span><b>' + t + '</b><span class="sub">' + s + '</span></button>';
   return '<h1>More</h1><div class="tiles">' +
     tile('🔍', 'Search', 'Find anything', 'data-m="search"', ' w2') +
     tile('📝', 'Notes &amp; lists', n ? n + (n === 1 ? ' item' : ' items') : 'Notes, shopping lists', 'data-m="notes"') +
+    tile('📖', 'Journal', Object.keys(S.journal).length ? Object.keys(S.journal).length + ' entries' : 'Write your day', 'data-m="journal"') +
     tile('⏳', 'Timer', S.cd.running ? 'Running' : 'Countdown', 'data-m="timer"') +
     tile('⏱', 'Stopwatch', S.sw.running ? 'Running' : 'With laps', 'data-m="stopwatch"') +
+    tile('🌬️', 'Breathing', 'Triangle 4-4-6', 'data-m="breath"') +
     tile('🧮', 'Calculator', 'VAT shortcuts', 'data-m="calc"') +
     tile('📊', 'Weekly report', 'Focus &amp; habits', 'data-go="report"') +
     tile('🌙', 'Evening review', 'Close the day', 'data-go="review"') + '</div>';
@@ -1079,6 +1083,117 @@ function bindTimer() {
   }
 }
 
+/* ---------- journal ---------- */
+let jDay = null, jTimer = 0;
+const MOODS = [['😞', 'Rough'], ['😕', 'Low'], ['😐', 'Okay'], ['🙂', 'Good'], ['😄', 'Great']];
+const jLong = k => pd(k).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+const jShort = k => pd(k).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+const jShift = (k, n) => { const d = pd(k); d.setDate(d.getDate() + n); return dkey(d); };
+function jPut(patch) {
+  const e = Object.assign({ mood: 0, text: '' }, S.journal[jDay], patch);
+  if (!e.mood && !e.text.trim()) delete S.journal[jDay]; else { e.updated = Date.now(); S.journal[jDay] = e; }
+  save();
+}
+function jSave() { clearTimeout(jTimer); const ta = $('#jtext'); if (ta && jDay) { const cur = (S.journal[jDay] || {}).text || ''; if (ta.value !== cur) jPut({ text: ta.value }); } }
+window.addEventListener('pagehide', jSave);
+function viewJournal() {
+  const today = dkey(); jDay = jDay || today;
+  const e = S.journal[jDay] || { mood: 0, text: '' }, keys = Object.keys(S.journal).sort().reverse().slice(0, 60);
+  const sub = jDay === today ? 'Today' : jDay === jShift(today, -1) ? 'Yesterday' : '';
+  const row = k => { const x = S.journal[k], first = (x.text || '').split('\n').find(s => s.trim()) || 'Mood only'; return '<button class="menu" data-jd="' + k + '"><span class="ic" aria-hidden="true">' + (x.mood ? MOODS[x.mood - 1][0] : '📖') + '</span><span class="mt"><b>' + esc(jShort(k)) + '</b><span class="sub" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(first) + '</span></span><span aria-hidden="true">›</span></button>'; };
+  return BACK + '<h1>Journal</h1>' +
+    '<section class="card jnav"><button class="btn" id="jprev" aria-label="Previous day">‹</button><div class="jd"><b>' + esc(jLong(jDay)) + '</b><span class="sub">' + (sub || '&nbsp;') + '</span></div><button class="btn" id="jnext" aria-label="Next day"' + (jDay >= today ? ' disabled' : '') + '>›</button></section>' +
+    '<section class="card" style="gap:8px"><h2>How was your day?</h2><div class="moods" role="radiogroup" aria-label="Mood">' + MOODS.map((m, i) => '<button class="mood' + (e.mood === i + 1 ? ' on' : '') + '" data-mood="' + (i + 1) + '" role="radio" aria-checked="' + (e.mood === i + 1) + '" aria-label="' + m[1] + '"><span aria-hidden="true">' + m[0] + '</span><span class="sub">' + m[1] + '</span></button>').join('') + '</div></section>' +
+    '<section class="card" style="gap:8px"><label for="jtext"><h2>Write</h2></label><textarea id="jtext" placeholder="What happened today? What went well? What are you grateful for?">' + esc(e.text) + '</textarea></section>' +
+    (keys.length ? '<section class="card"><h2 style="padding-bottom:6px">Entries</h2>' + keys.map(row).join('') + '</section>' : '<div class="empty">Your entries will appear here.</div>');
+}
+function bindJournal() {
+  if (moreSub !== 'journal') return;
+  const go2 = k => { jSave(); jDay = k; render(); window.scrollTo(0, 0); };
+  $('#jprev').onclick = () => go2(jShift(jDay, -1));
+  $('#jnext').onclick = () => { if (jDay < dkey()) go2(jShift(jDay, 1)); };
+  document.querySelectorAll('[data-jd]').forEach(b => b.onclick = () => go2(b.dataset.jd));
+  const ta = $('#jtext');
+  ta.oninput = () => { clearTimeout(jTimer); jTimer = setTimeout(jSave, 400); };
+  ta.onblur = jSave;
+  document.querySelectorAll('[data-mood]').forEach(b => b.onclick = () => {
+    jSave(); const v = +b.dataset.mood, cur = (S.journal[jDay] || {}).mood || 0, nv = cur === v ? 0 : v; jPut({ mood: nv });
+    document.querySelectorAll('[data-mood]').forEach(x => { const on = +x.dataset.mood === nv; x.classList.toggle('on', on); x.setAttribute('aria-checked', on); });
+  });
+}
+
+/* ---------- breathing (triangle 4-4-6) ---------- */
+const BRP = [['Breathe in', 4, '#7C8CFF', 'In'], ['Hold', 4, '#FBBF24', 'Hold'], ['Breathe out', 6, '#2DD4BF', 'Out']];
+const BRV = [[26, 160], [170, 33], [314, 160]], BRC = 14;
+const br = { run: false, t: 0, last: 0, logged: 0, ph: -1 };
+function tone(f, d) {
+  try {
+    unlockAudio(); if (!audioCtx) return;
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain(), t = audioCtx.currentTime;
+    o.type = 'sine'; o.frequency.value = f; o.connect(g); g.connect(audioCtx.destination);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.2, t + 0.05); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    o.start(t); o.stop(t + d + 0.03);
+  } catch (_) { /* no audio */ }
+}
+function brLog() { const s = (br.t - br.logged) / 1000; if (s > 0.5) { const k = dkey(); S.breath[k] = (S.breath[k] || 0) + s; br.logged = br.t; save(); } }
+function brPause() { if (!br.run) return; br.run = false; cancelAnimationFrame(br.raf); brLog(); if (!S.timer.running) lockScreen(false); const b = $('#brgo'); if (b) { b.textContent = br.t > 0 ? 'Resume' : 'Start'; b.classList.add('tom'); } brDraw(); }
+function brStart() {
+  if (br.run) return; const tot = S.settings.brMins * 60000; if (tot && br.t >= tot) { br.t = 0; br.logged = 0; }
+  unlockAudio(); br.run = true; br.last = performance.now(); br.ph = -1; lockScreen(true);
+  const b = $('#brgo'); if (b) { b.textContent = 'Pause'; b.classList.remove('tom'); }
+  br.raf = requestAnimationFrame(brFrame);
+}
+function brReset() { brPause(); br.t = 0; br.logged = 0; br.ph = -1; const b = $('#brgo'); if (b) b.textContent = 'Start'; brDraw(); }
+function brDone() { br.run = false; brLog(); if (!S.timer.running) lockScreen(false); beep(2); toast('Session complete 🌿', null); render(); }
+function brFrame(now) {
+  if (!br.run) return;
+  if (!$('#brsvg')) { brPause(); return; }
+  br.t += Math.min(now - br.last, 250); br.last = now;
+  const tot = S.settings.brMins * 60000;
+  if (tot && br.t >= tot) { br.t = tot; brDraw(); brDone(); return; }
+  brDraw(); br.raf = requestAnimationFrame(brFrame);
+}
+function brDraw() {
+  const svg = $('#brsvg'); if (!svg) return;
+  const c = (br.t / 1000) % BRC, st = [0, 4, 8], i = c < 4 ? 0 : c < 8 ? 1 : 2, len = BRP[i][1], w = c - st[i], f = Math.min(1, w / len);
+  const A = BRV[i], B = BRV[(i + 1) % 3], x = A[0] + (B[0] - A[0]) * f, y = A[1] + (B[1] - A[1]) * f;
+  const dx = B[0] - A[0], dy = B[1] - A[1], ang = Math.atan2(dy, Math.abs(dx)) * 180 / Math.PI, flip = dx < 0 ? -1 : 1;
+  $('#brcar').setAttribute('transform', 'translate(' + x.toFixed(1) + ' ' + y.toFixed(1) + ') rotate(' + (flip * ang).toFixed(1) + ') scale(' + flip + ' 1)');
+  for (let k = 0; k < 3; k++) { const p = br.t === 0 ? 0 : k < i ? 1 : k === i ? f : 0; $('#brs' + k).style.strokeDashoffset = (1 - p).toFixed(3); $('#brl' + k).classList.toggle('on', br.t > 0 && k === i); }
+  const idle = br.t === 0 && !br.run;
+  $('#brsec').textContent = idle ? '' : Math.max(1, Math.ceil(len - w - 0.001));
+  $('#brphase').textContent = idle ? 'Ready' : BRP[i][0];
+  $('#brphase').style.color = idle ? '' : BRP[i][2];
+  const tot = S.settings.brMins * 60000, left = tot ? Math.max(0, Math.ceil((tot - br.t) / 1000)) : 0;
+  $('#brinfo').textContent = 'Cycle ' + (Math.floor(br.t / 1000 / BRC) + 1) + (tot ? ' · ' + fmtHMS(left) + ' left' : ' · ' + fmtHMS(Math.floor(br.t / 1000)));
+  if (br.run && i !== br.ph) { br.ph = i; if (S.settings.brSound) tone([523, 659, 392][i], [0.5, 0.35, 0.7][i]); buzz([30]); }
+}
+function viewBreath() {
+  const mins = S.settings.brMins, today = Math.round((S.breath[dkey()] || 0) / 60), opts = [[1, '1 min'], [3, '3 min'], [5, '5 min'], [10, '10 min'], [0, '∞']];
+  const side = (k, a, b) => '<line id="brs' + k + '" x1="' + a[0] + '" y1="' + a[1] + '" x2="' + b[0] + '" y2="' + b[1] + '" pathLength="1" stroke="' + BRP[k][2] + '" stroke-width="12" stroke-linecap="round" stroke-dasharray="1" stroke-dashoffset="1"/>';
+  const road = (a, b) => '<line x1="' + a[0] + '" y1="' + a[1] + '" x2="' + b[0] + '" y2="' + b[1] + '" class="brroad"/>';
+  return BACK + '<h1>Breathing</h1>' +
+    '<section class="card" style="align-items:center;gap:4px"><svg id="brsvg" viewBox="0 0 340 200" class="brsvg" role="img" aria-label="Triangle breathing guide: breathe in for 4 seconds, hold for 4, breathe out for 6">' +
+    road(BRV[0], BRV[1]) + road(BRV[1], BRV[2]) + road(BRV[2], BRV[0]) +
+    side(0, BRV[0], BRV[1]) + side(1, BRV[1], BRV[2]) + side(2, BRV[2], BRV[0]) +
+    '<text id="brl0" class="brl" x="78" y="80" text-anchor="end">In · 4s</text><text id="brl1" class="brl" x="262" y="80">Hold · 4s</text><text id="brl2" class="brl" x="170" y="192" text-anchor="middle">Out · 6s</text>' +
+    '<text id="brsec" class="brsec" x="170" y="128" text-anchor="middle"></text>' +
+    '<g id="brcar"><g transform="translate(0 -1) scale(.8)"><rect x="-15" y="-8" width="30" height="11" rx="3.5" fill="#FB923C"/><path d="M-8 -8 L-5 -15 H5 L10 -8 Z" fill="#FB923C"/><path d="M-5.5 -8.5 L-3.5 -13 H-.5 V-8.5 Z M1 -8.5 V-13 H4.5 L7 -8.5 Z" fill="#DBEAFE"/><circle cx="-8.5" cy="3" r="3.6" fill="#1F2937"/><circle cx="8.5" cy="3" r="3.6" fill="#1F2937"/><circle cx="-8.5" cy="3" r="1.3" fill="#9CA3AF"/><circle cx="8.5" cy="3" r="1.3" fill="#9CA3AF"/></g></g></svg>' +
+    '<div class="brphase" id="brphase" aria-live="polite">Ready</div><div class="sub" id="brinfo">Cycle 1</div></section>' +
+    '<div class="g2"><button class="btn big ' + (br.run ? '' : 'tom') + '" id="brgo">' + (br.run ? 'Pause' : br.t > 0 ? 'Resume' : 'Start') + '</button><button class="btn big" id="brreset">Reset</button></div>' +
+    '<section class="card" style="gap:8px"><h2>Session length</h2><div class="chips" role="radiogroup" aria-label="Session length">' + opts.map(o => '<button class="chip' + (mins === o[0] ? ' sel' : '') + '" data-brm="' + o[0] + '" role="radio" aria-checked="' + (mins === o[0]) + '">' + o[1] + '</button>').join('') + '</div>' +
+    '<label class="row" style="min-height:44px"><span class="sp">Sound cues</span><input type="checkbox" id="brsound"' + (S.settings.brSound ? ' checked' : '') + '></label></section>' +
+    '<div class="sub" style="text-align:center">Follow the car around the triangle: in 4 · hold 4 · out 6.' + (today ? ' Today: ' + today + ' min.' : '') + '</div>';
+}
+function bindBreath() {
+  if (moreSub !== 'breath') return;
+  $('#brgo').onclick = () => br.run ? brPause() : brStart();
+  $('#brreset').onclick = brReset;
+  document.querySelectorAll('[data-brm]').forEach(b => b.onclick = () => { brPause(); S.settings.brMins = +b.dataset.brm; br.t = 0; br.logged = 0; save(); render(); });
+  $('#brsound').onchange = e => { S.settings.brSound = e.target.checked; save(); };
+  brDraw();
+}
+
 /* calculator */
 const OPS = '+−×÷';
 function calcEval(s) {
@@ -1147,8 +1262,9 @@ function viewCalc() {
     '<div class="g2"><button class="btn" id="vAdd">+ VAT</button><button class="btn" id="vSub">− VAT</button></div><button class="btn" id="cCopy">Copy result</button></section>';
 }
 function bindMore() {
-  document.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { moreSub = b.dataset.m; openList = openNote = null; render(); window.scrollTo(0, 0); });
+  document.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { moreSub = b.dataset.m; openList = openNote = null; jDay = null; render(); window.scrollTo(0, 0); });
   if ($('[data-back]')) $('[data-back]').onclick = () => {
+    if (moreSub === 'journal') jSave(); if (moreSub === 'breath') brPause();
     if (openNote) { const n = noteById(openNote); if (n && !n.title.trim() && !n.body.trim()) { S.notes.splice(S.notes.indexOf(n), 1); save(); } openNote = null; }
     else if (openList) { const l = listById(openList); if (l && !l.title.trim() && !l.items.length) { S.lists.splice(S.lists.indexOf(l), 1); save(); } openList = null; } else moreSub = null;
     render(); window.scrollTo(0, 0);
@@ -1183,7 +1299,7 @@ function bindMore() {
     $('#nbul').onclick = () => noteFmt('b'); $('#nnum').onclick = () => noteFmt('n'); $('#nbody').onkeydown = noteKey;
     $('#ndel').onclick = () => { const idx = S.notes.findIndex(x => x.id === id), n = S.notes[idx]; S.notes.splice(idx, 1); openNote = null; save(); render(); toast('Note deleted', () => { S.notes.splice(Math.min(idx, S.notes.length), 0, n); save(); render(); }); };
   }
-  bindTimer();
+  bindTimer(); bindJournal(); bindBreath();
   /* search */
   if (moreSub === 'search') { const q = $('#q'); q.oninput = () => { $('#qres').innerHTML = searchHTML(q.value); bindSearchRes(); }; q.focus(); }
   /* calculator */
@@ -1207,21 +1323,24 @@ function searchHTML(q) {
   const lists = S.lists.filter(l => has(l.title) || l.items.some(i => has(i.text))).slice(0, 8);
   const notes = S.notes.filter(n => has(n.title) || has(n.body)).slice(0, 8);
   const habits = S.habits.filter(x => has(x.title)).slice(0, 8);
+  const jr = Object.keys(S.journal).sort().reverse().filter(k => has(S.journal[k].text)).slice(0, 8);
   const grp = (title, rows) => rows.length ? '<section class="card"><h2 style="padding-bottom:6px">' + title + '</h2>' + rows.join('') + '</section>' : '';
   const h = grp('Tasks', tasks.map(t => '<button class="menu" data-rt="' + t.id + '">' + tchip(t) + '<span class="mt"><b>' + esc(t.title) + '</b><span class="sub">' + esc(taskMeta(t)) + '</span></span><span aria-hidden="true">›</span></button>')) +
     grp('Lists', lists.map(l => { const it = l.items.find(i => has(i.text)); return '<button class="menu" data-rl="' + l.id + '"><span class="ic" aria-hidden="true">🛒</span><span class="mt"><b>' + esc(l.title) + '</b><span class="sub">' + (it ? esc(it.text) : l.items.length + ' items') + '</span></span><span aria-hidden="true">›</span></button>'; })) +
     grp('Notes', notes.map(n => { const first = (n.body || '').split('\n').find(s => has(s)) || (n.body || '').split('\n')[0] || ''; return '<button class="menu" data-rn="' + n.id + '"><span class="ic" aria-hidden="true">📝</span><span class="mt"><b>' + esc(n.title.trim() || first || 'Untitled') + '</b><span class="sub" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(first) + '</span></span><span aria-hidden="true">›</span></button>'; })) +
+    grp('Journal', jr.map(k => { const first = S.journal[k].text.split('\n').find(s => has(s)) || ''; return '<button class="menu" data-rj="' + k + '"><span class="ic" aria-hidden="true">📖</span><span class="mt"><b>' + esc(jShort(k)) + '</b><span class="sub" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(first) + '</span></span><span aria-hidden="true">›</span></button>'; })) +
     grp('Habits', habits.map(x => '<button class="menu" data-rh="' + x.id + '"><span class="ic" aria-hidden="true">🔁</span><span class="mt"><b>' + esc(x.title) + '</b><span class="sub">' + fmtNum(x.goal) + ' ' + esc(x.unit) + ' per ' + perOf(x) + '</span></span><span aria-hidden="true">›</span></button>'));
   return h || '<div class="empty">No matches.</div>';
 }
 function bindSearchRes() {
   document.querySelectorAll('[data-rt]').forEach(b => b.onclick = () => { const t = S.tasks.find(x => x.id === b.dataset.rt); if (t) { form = formFrom(t); go('plan'); } });
   document.querySelectorAll('[data-rl]').forEach(b => b.onclick = () => { moreSub = 'notes'; openList = b.dataset.rl; render(); window.scrollTo(0, 0); });
+  document.querySelectorAll('[data-rj]').forEach(b => b.onclick = () => { moreSub = 'journal'; jDay = b.dataset.rj; render(); window.scrollTo(0, 0); });
   document.querySelectorAll('[data-rn]').forEach(b => b.onclick = () => { moreSub = 'notes'; openNote = b.dataset.rn; render(); window.scrollTo(0, 0); });
   document.querySelectorAll('[data-rh]').forEach(b => b.onclick = () => { const x = S.habits.find(q => q.id === b.dataset.rh); if (x) { form = formFromHabit(x); go('plan'); } });
 }
 function viewSearch() {
-  return BACK + '<h1>Search</h1><section class="card"><input type="search" id="q" placeholder="Tasks, notes, lists, habits" aria-label="Search everything" autocomplete="off" enterkeyhint="search"></section><div id="qres" style="display:flex;flex-direction:column;gap:14px"></div>';
+  return BACK + '<h1>Search</h1><section class="card"><input type="search" id="q" placeholder="Tasks, notes, lists, journal, habits" aria-label="Search everything" autocomplete="off" enterkeyhint="search"></section><div id="qres" style="display:flex;flex-direction:column;gap:14px"></div>';
 }
 
 /* ---------- shell ---------- */
